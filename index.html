@@ -808,7 +808,9 @@ const A={
  recItem:d=>recSheet(d.l,d.i===undefined?undefined:+d.i),
  undo:()=>{if(_undo){S=migrate(JSON.parse(_undo));_undo=null;save();render();toast('Desfeito ↩')}},
  'sheet-close':()=>closeSheet(),
- start:()=>{const n=($('#w-name')?.value||'').trim();S=newState(n||'Você');save();initUI();nav('home');render(true)},
+ start:async()=>{const n=($('#w-name')?.value||'').trim();
+  if(CLOUD&&AUTH){try{const row=await cloudRow();if(row){applyCloud(row);initUI();nav('home');render(true);toast('Encontrei seus dados na nuvem ☁');return}}catch(e){toast('Não consegui falar com a nuvem. Tente de novo em instantes.');return}}
+  S=newState(n||'Você');save();initUI();nav('home');render(true)},
  imp:importJSON,demo:()=>{S=demoState();save();initUI();nav('home');toast('Dados de exemplo (fictícios). Apague em Mais ▸ Ajustes.')}};
 window.addEventListener('afterprint',()=>document.body.classList.remove('printing'));
 document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;const f=A[t.dataset.act];if(f){e.preventDefault();navigator.vibrate&&navigator.vibrate(6);f(t.dataset,t)}});
@@ -966,7 +968,8 @@ async function pull(){if(!CLOUD||!AUTH||!S||_syncBusy||localStorage.getItem(DIRT
  catch(e){if(e.status===401||(e.status===400&&/refresh|session|token/i.test(e.message)))sessionExpired();else setStatus('err',e)}}
 function sessionExpired(){AUTH=null;localStorage.removeItem(AUTHK);loginScreen('Sua sessão expirou. Entre de novo (seus dados deste aparelho foram mantidos).')}
 async function afterLogin(){ // decide quais dados valem depois de entrar
- setStatus('sync');let row=null;try{row=await cloudRow()}catch(e){setStatus('err',e);toast(errMsg(e))}
+ setStatus('sync');let row=null,fail=false;try{row=await cloudRow()}catch(e){fail=true;setStatus('err',e);toast(errMsg(e))}
+ if(fail){if(!S){loginScreen('Não consegui buscar seus dados na nuvem agora. Confira a internet e toque em Entrar.');return}enter(true);return}
  if(!row){if(S){S.upd=Date.now();S.cloudUid=AUTH.uid;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}push()}else setStatus('ok')}
  else if(!S){applyCloud(row);setStatus('ok')}
  else if(S.cloudUid===AUTH.uid){const ch=row.atualizado!==(S.base||0)&&row.atualizado!==S.upd,dirty=localStorage.getItem(DIRTY);if(ch){if(dirty&&(S.upd||0)>row.atualizado)push();else applyCloud(row)}else if(dirty)push();setStatus('ok')}
@@ -994,7 +997,7 @@ async function logout(){if(!await confirmBox({title:'Sair da conta?',text:'Este 
  if(localStorage.getItem(DIRTY)){await push();if(localStorage.getItem(DIRTY)){if(!await confirmBox({title:'Há dados sem enviar',text:'Não consegui enviar as últimas alterações (sem internet?). Se sair agora, elas serão perdidas.',ok:'Sair mesmo assim',danger:true}))return}}
  [KEY,AUTHK,DIRTY].forEach(k=>localStorage.removeItem(k));S=null;AUTH=null;loginScreen()}
 function contaCard(){if(!CLOUD)return`<section class="card menu"><h3>Conta e nuvem</h3><p class="sm mut" style="line-height:1.6">O login ainda não está ligado. Para usar em vários aparelhos, preencha o arquivo <b>config.js</b> (veja o passo a passo no README).</p></section>`;
- return `<section class="card menu"><h3>Conta e nuvem</h3><div class="li" style="cursor:default"><div class="ico">☁️</div><div class="sp"><div class="t">${esc((AUTH&&AUTH.email)||'')}</div><div class="s sync-pill">${syncLabel()}</div><div class="xs mut" style="margin-top:4px">Versão do app: 2026-11-28.8<br>Conta: <b>${esc((AUTH&&AUTH.email)||'')}</b><br>Última checagem na nuvem: ${lastOk?new Date(lastOk).toLocaleTimeString('pt-BR'):'ainda não'}<br>Dados deste aparelho: ${S&&S.upd?new Date(S.upd).toLocaleString('pt-BR'):'—'}<br>Lançamentos: ${Object.values(S.months||{}).reduce((n,m)=>n+['gastos','extras','fixas','receitas'].reduce((a,k)=>a+((m[k]||[]).filter(x=>!x.rec).length),0),0)}</div><div class="xs sync-err" style="color:var(--neg);margin-top:4px">${esc(syncErr)}</div></div></div>
+ return `<section class="card menu"><h3>Conta e nuvem</h3><div class="li" style="cursor:default"><div class="ico">☁️</div><div class="sp"><div class="t">${esc((AUTH&&AUTH.email)||'')}</div><div class="s sync-pill">${syncLabel()}</div><div class="xs mut" style="margin-top:4px">Versão do app: 2026-12-01.9<br>Conta: <b>${esc((AUTH&&AUTH.email)||'')}</b><br>Última checagem na nuvem: ${lastOk?new Date(lastOk).toLocaleTimeString('pt-BR'):'ainda não'}<br>Dados deste aparelho: ${S&&S.upd?new Date(S.upd).toLocaleString('pt-BR'):'—'}<br>Lançamentos: ${Object.values(S.months||{}).reduce((n,m)=>n+['gastos','extras','fixas','receitas'].reduce((a,k)=>a+((m[k]||[]).filter(x=>!x.rec).length),0),0)}</div><div class="xs sync-err" style="color:var(--neg);margin-top:4px">${esc(syncErr)}</div></div></div>
  <div class="row" style="gap:10px;margin-top:8px"><button class="btn ghost sm" data-act="syncNow">Sincronizar agora</button><button class="btn ghost sm" data-act="logout">Sair</button></div></section>`}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)pull()});
 window.addEventListener('focus',()=>pull());
@@ -1264,6 +1267,7 @@ function impDo(){
 function boot(){load();authLoad();
  if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('./sw.js').catch(()=>{});
  if(CLOUD&&!AUTH){loginScreen();return}
+ if(CLOUD&&AUTH&&!S){document.body.classList.add('is-welcome');$('#screen').innerHTML='<div class="wel page"><p class="mut" style="padding-top:38vh;text-align:center">Buscando seus dados na nuvem…</p></div>';afterLogin();return}
  enter();if(CLOUD&&AUTH){setStatus(localStorage.getItem(DIRTY)?'sync':'ok');setTimeout(()=>{if(localStorage.getItem(DIRTY))push();else pull()},800)}}
 
 boot();
